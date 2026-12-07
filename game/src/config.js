@@ -1,17 +1,28 @@
-// Riverside Strikers — every tuning number and colour in one place.
-// The playfield is a fixed 1280x720 logical area; the renderer scales it to
-// the window, so no rule below depends on the screen size.
+// Riverside Strikers — the tuning table.
+// One file holds every number the match runs on: pitch geometry, player and
+// ball physics, stamina, AI behaviour, kits and colours. Nothing here reads
+// the screen size, because the pitch is a fixed 1280-by-720 logical field
+// that the renderer scales to fit the window.
 //
-// Revision pass (7 Dec 2026, after entries opened): the goalkeeper's
-// line-tracking blend is now a named constant (AI.goalkeeperTrack, 0.85 —
-// the value ai.js hardcoded before) instead of a magic number buried in
-// ai.js. Tuning numbers are otherwise untouched: this pass fixes bugs and
-// polishes, it does not rebalance a game whose seed sweep already plays
-// well.
+// A note on edits: the numbers below are the ones the seed sweep was
+// balanced against. Renaming a key or moving a block is fine; changing a
+// value is a rebalance and needs a fresh sweep. The keeper's line-tracking
+// blend lives here as AI.goalkeeperTrack (0.85) rather than as a magic
+// number inside the AI code, so every tuning value has exactly one home.
 
+/** Logical playfield size, in pixels. The renderer scales this to the window. */
 export const FIELD = { width: 1280, height: 720 };
 
-/** The pitch rectangle and the two goals (mouth + depth behind the line). */
+/** One simulation step: sixty updates per second, whatever the display does. */
+export const STEP = 1 / 60;
+
+/** Match length in seconds — two minutes, counting down to 00:00. */
+export const MATCH_SECONDS = 120;
+
+/** How long the GOAL! celebration runs before the next kickoff. */
+export const CELEBRATION_SECONDS = 2.6;
+
+/** The pitch rectangle, the two goal mouths and the depth behind each line. */
 export const PITCH = {
   left: 90,
   top: 90,
@@ -25,28 +36,19 @@ export const PITCH = {
   postRadius: 6,
 };
 
-/** The simulation's fixed step, in seconds: 60 updates a second whatever the display's rate. */
-export const STEP = 1 / 60;
-
-/** A full match lasts two minutes of play; the clock counts down to 00:00. */
-export const MATCH_SECONDS = 120;
-
-/** Seconds the goal celebration lasts before the conceding team kicks off. */
-export const CELEBRATION_SECONDS = 2.6;
-
 export const PLAYER = {
   radius: 13,
   walkSpeed: 215,
   sprintSpeed: 305,
   dribbleFactor: 0.97,
-  /** Seconds of close pressure before a tackle wins the ball. */
-  tackleTime: 0.55,
   tackleRadius: 22,
-  /** Chance a completed tackle actually wins the ball (else the defender stumbles). */
+  /** Close pressure, in seconds, before a tackle comes off. */
+  tackleTime: 0.55,
+  /** Odds a finished tackle takes the ball; otherwise the defender stumbles. */
   tackleSuccess: 0.6,
-  /** Seconds after a tackle before the same player can tackle again. */
+  /** Lockout after a tackle before the same player may tackle again. */
   tackleCooldown: 0.8,
-  /** Seconds a defender stumbles after a failed tackle. */
+  /** How long a defender stumbles after a tackle that misses. */
   stumbleSeconds: 1.2,
 };
 
@@ -66,26 +68,26 @@ export const STAMINA = {
   max: 100,
   sprintDrain: 22,
   regen: 11,
-  /** Below this, sprinting does nothing until stamina recovers past it. */
+  /** Under this level sprinting stays off until stamina climbs past it. */
   floor: 15,
 };
 
 export const AI = {
-  /** How far ahead, in seconds, a chaser aims at the ball. */
+  /** Seconds ahead a chaser aims at a moving loose ball. */
   chaseLead: 0.25,
-  /** Distance under which a defender presses the ball carrier. */
+  /** A defender inside this range presses the ball carrier. */
   pressRadius: 90,
-  /** Distance under which the carrier passes instead of dribbling. */
+  /** A carrier inside this range of a defender looks for a pass. */
   passUnderPressure: 34,
-  /** Distance to goal under which the carrier shoots. */
+  /** A carrier inside this range of goal takes a shot. */
   shootRange: 240,
-  /** How often, per second, a carrier picks a pass when a lane is open. */
+  /** Per-second rate at which a carrier tries a pass down an open lane. */
   passEagerness: 0.5,
-  /** Seconds a player must hold the ball before passing or shooting: a first touch. */
+  /** The first-touch wait: seconds holding the ball before passing or shooting. */
   firstTouchSeconds: 0.35,
   goalkeeperLine: 26,
   goalkeeperRush: 150,
-  /** How much of the ball's height the keeper tracks on its line (rest: centre). 0 = stays central, 1 = shadows the ball. */
+  /** Blend of ball height vs mouth centre for the keeper on its line. 0 is dead centre, 1 shadows the ball outright. */
   goalkeeperTrack: 0.85,
 };
 
@@ -109,7 +111,7 @@ export const TEAM_AWAY = {
   skin: ['#e8b98a', '#c98d5f', '#8a5a3b', '#f0c8a0'],
 };
 
-/** Kickoff formation: five spots per team, as fractions of the pitch. */
+/** Kickoff shape: five places per side, as fractions of the pitch. */
 export const FORMATION = [
   { role: 'GK', x: 0.03, y: 0.5 },
   { role: 'DF', x: 0.28, y: 0.28 },
@@ -143,5 +145,5 @@ export const PALETTE = {
 
 export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 
-/** Where the best result is kept between visits (this browser only). */
+/** Local-storage key for the best result on this browser. */
 export const BEST_KEY = 'riverside-strikers.best';
