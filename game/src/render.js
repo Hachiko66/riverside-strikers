@@ -1,12 +1,7 @@
 // Everything the eye sees: the stands and crowd, the striped pitch with its
 // marked areas, the two goals, the players in readable kits, the ball with
 // its shadow, and the scoreboard, clock and overlays. All drawing is plain
-// canvas 2D, no images, so the game needs no assets at all.
-//
-// Revision pass (7 Dec 2026): the stamina bar now says TIRED — recovering
-// while the sprint lock is on (before, a drained bar looked identical to a
-// merely low one and players kept holding SHIFT for nothing), and the
-// ball's speed ring reads through the shared ballSpeed helper.
+// canvas 2D with no images, so the game needs no assets at all.
 
 import { FIELD, PALETTE, PITCH, PLAYER, BALL, FONT } from './config.js';
 import { ballSpeed } from './physics.js';
@@ -17,7 +12,7 @@ export const SCREEN_PLAY = 'play';
 export const SCREEN_GOAL = 'goal';
 export const SCREEN_OVER = 'over';
 
-function roundRect(ctx, x, y, w, h, r) {
+function rounded(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -27,7 +22,7 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function drawStands(ctx, world, time) {
+function paintStands(ctx, world, time) {
   ctx.fillStyle = PALETTE.stand;
   ctx.fillRect(0, 0, FIELD.width, FIELD.height);
   ctx.fillStyle = PALETTE.standRoof;
@@ -40,17 +35,18 @@ function drawStands(ctx, world, time) {
     ctx.arc(seat.x, seat.y - bounce, seat.size / 2, 0, Math.PI * 2);
     ctx.fill();
   }
-  // Floodlight glow at the corners.
+  // Floodlight glow in the top corners.
   ctx.fillStyle = 'rgba(255,244,200,0.05)';
   ctx.fillRect(0, 0, 260, 90);
   ctx.fillRect(FIELD.width - 260, 0, 260, 90);
 }
 
-function drawPitch(ctx) {
+function paintPitch(ctx) {
   const stripes = 11;
+  const stripeW = (PITCH.right - PITCH.left) / stripes;
   for (let i = 0; i < stripes; i++) {
     ctx.fillStyle = i % 2 === 0 ? PALETTE.grassLight : PALETTE.grassDark;
-    ctx.fillRect(PITCH.left + (i * (PITCH.right - PITCH.left)) / stripes, PITCH.top, (PITCH.right - PITCH.left) / stripes + 1, PITCH.bottom - PITCH.top);
+    ctx.fillRect(PITCH.left + i * stripeW, PITCH.top, stripeW + 1, PITCH.bottom - PITCH.top);
   }
   ctx.strokeStyle = PALETTE.line;
   ctx.lineWidth = 3;
@@ -82,19 +78,20 @@ function drawPitch(ctx) {
     ctx.stroke();
   }
   // Corner arcs.
-  for (const [cx, cy, a0, a1] of [
+  const corners = [
     [PITCH.left, PITCH.top, 0, Math.PI / 2],
     [PITCH.right, PITCH.top, Math.PI / 2, Math.PI],
     [PITCH.right, PITCH.bottom, Math.PI, (Math.PI * 3) / 2],
     [PITCH.left, PITCH.bottom, (Math.PI * 3) / 2, Math.PI * 2],
-  ]) {
+  ];
+  for (const [cx, cy, a0, a1] of corners) {
     ctx.beginPath();
     ctx.arc(cx, cy, 18, a0, a1);
     ctx.stroke();
   }
 }
 
-function drawGoals(ctx) {
+function paintGoals(ctx) {
   for (const side of [0, 1]) {
     const x0 = side === 0 ? PITCH.left : PITCH.right;
     const dir = side === 0 ? -1 : 1;
@@ -129,17 +126,15 @@ function drawGoals(ctx) {
   }
 }
 
-function drawPlayer(ctx, player, isControlled, time) {
-  const kit = player.teamKit;
-  const shirt = kit.shirt;
-  const dark = kit.shirtDark;
+function paintPlayer(ctx, player, isControlled, time) {
+  const kit = player.drawKit;
   const { x, y } = player;
   // Shadow.
   ctx.fillStyle = PALETTE.shadow;
   ctx.beginPath();
   ctx.ellipse(x + 2, y + PLAYER.radius * 0.85, PLAYER.radius * 0.95, PLAYER.radius * 0.38, 0, 0, Math.PI * 2);
   ctx.fill();
-  // Controlled-player ring, pulsing gently.
+  // Controlled-player ring, pulsing gently, with a marker above the head.
   if (isControlled) {
     ctx.strokeStyle = `rgba(255,210,62,${0.75 + 0.25 * Math.sin(time * 5)})`;
     ctx.lineWidth = 3;
@@ -155,11 +150,11 @@ function drawPlayer(ctx, player, isControlled, time) {
     ctx.fill();
   }
   // Body: shirt circle, darker ring, shorts arc, head.
-  ctx.fillStyle = shirt;
+  ctx.fillStyle = kit.shirt;
   ctx.beginPath();
   ctx.arc(x, y, PLAYER.radius, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = dark;
+  ctx.strokeStyle = kit.shirtDark;
   ctx.lineWidth = 2.5;
   ctx.beginPath();
   ctx.arc(x, y, PLAYER.radius - 1, 0, Math.PI * 2);
@@ -180,7 +175,7 @@ function drawPlayer(ctx, player, isControlled, time) {
   ctx.fillText(String(player.number), x, y + PLAYER.radius * 0.42);
 }
 
-function drawBall(ctx, ball) {
+function paintBall(ctx, ball) {
   const lift = ball.z * 0.55;
   const scale = 1 + ball.z / 700;
   // Shadow stays on the grass and shrinks as the ball rises.
@@ -215,17 +210,17 @@ function drawBall(ctx, ball) {
   ctx.fill();
 }
 
-function drawScoreboard(ctx, world) {
+function paintScoreboard(ctx, world) {
   const w = 440;
   const h = 62;
   const x = (FIELD.width - w) / 2;
   const y = 14;
   ctx.fillStyle = PALETTE.panel;
-  roundRect(ctx, x, y, w, h, 10);
+  rounded(ctx, x, y, w, h, 10);
   ctx.fill();
   ctx.strokeStyle = PALETTE.panelEdge;
   ctx.lineWidth = 1.5;
-  roundRect(ctx, x, y, w, h, 10);
+  rounded(ctx, x, y, w, h, 10);
   ctx.stroke();
   ctx.textBaseline = 'middle';
   ctx.font = `bold 20px ${FONT}`;
@@ -248,7 +243,7 @@ function drawScoreboard(ctx, world) {
   ctx.fillText('2:00 MATCH', x + w / 2, y + 12);
 }
 
-function drawStaminaBar(ctx, world) {
+function paintStamina(ctx, world) {
   const player = world.controlled;
   if (!player || world.phase !== 'play') return;
   const w = 210;
@@ -256,7 +251,7 @@ function drawStaminaBar(ctx, world) {
   const x = 24;
   const y = FIELD.height - 66;
   ctx.fillStyle = PALETTE.panel;
-  roundRect(ctx, x - 10, y - 22, w + 20, 52, 8);
+  rounded(ctx, x - 10, y - 22, w + 20, 52, 8);
   ctx.fill();
   ctx.fillStyle = PALETTE.text;
   ctx.font = `bold 13px ${FONT}`;
@@ -264,12 +259,12 @@ function drawStaminaBar(ctx, world) {
   ctx.textBaseline = 'middle';
   ctx.fillText(`YOU: ${player.name}  #${player.number}  ${player.role}`, x, y - 10);
   ctx.fillStyle = 'rgba(255,255,255,0.18)';
-  roundRect(ctx, x, y, w, h, 6);
+  rounded(ctx, x, y, w, h, 6);
   ctx.fill();
   const frac = player.stamina / 100;
   ctx.fillStyle = frac > 0.4 ? '#7ee081' : frac > 0.15 ? '#ffd23e' : '#e04a3a';
   if (frac > 0) {
-    roundRect(ctx, x, y, Math.max(8, w * frac), h, 6);
+    rounded(ctx, x, y, Math.max(8, w * frac), h, 6);
     ctx.fill();
   }
   // While the sprint lock is on, say so in amber: holding SHIFT does nothing
@@ -279,19 +274,19 @@ function drawStaminaBar(ctx, world) {
   ctx.fillText(player.sprintLocked ? 'TIRED — recovering, sprint locked' : 'STAMINA — hold SHIFT to sprint', x, y + 24);
 }
 
-function drawHints(ctx, world) {
+function paintHints(ctx, world) {
   ctx.fillStyle = PALETTE.muted;
   ctx.font = `13px ${FONT}`;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  const hints = world.phase === 'play'
-    ? 'WASD / arrows move · SPACE shoot · X or CLICK pass · SHIFT sprint · P pause'
-    : 'WASD / arrows move · SPACE shoot · X or CLICK pass';
+  // Mid-match the hint line also names the pause key.
+  const base = 'WASD / arrows move · SPACE shoot · X or CLICK pass';
+  const hints = world.phase === 'play' ? `${base} · SHIFT sprint · P pause` : base;
   ctx.fillText(hints, FIELD.width - 24, FIELD.height - 22);
   ctx.textAlign = 'left';
 }
 
-function drawConfetti(ctx, world) {
+function paintConfetti(ctx, world) {
   for (const piece of world.confetti) {
     ctx.save();
     ctx.translate(piece.x, piece.y);
@@ -302,7 +297,7 @@ function drawConfetti(ctx, world) {
   }
 }
 
-function drawTitle(ctx, world) {
+function paintTitle(ctx, world) {
   ctx.fillStyle = 'rgba(8,12,16,0.62)';
   ctx.fillRect(0, 0, FIELD.width, FIELD.height);
   ctx.textAlign = 'center';
@@ -332,7 +327,7 @@ function drawTitle(ctx, world) {
   ctx.textAlign = 'left';
 }
 
-function drawGoalBanner(ctx, world) {
+function paintGoalBanner(ctx, world) {
   const scorer = world.lastScorer === 'home' ? world.teams.home.kit.name : world.teams.away.kit.name;
   ctx.fillStyle = 'rgba(8,12,16,0.45)';
   ctx.fillRect(0, 0, FIELD.width, FIELD.height);
@@ -347,7 +342,7 @@ function drawGoalBanner(ctx, world) {
   ctx.textAlign = 'left';
 }
 
-function drawFullTime(ctx, world) {
+function paintFullTime(ctx, world) {
   ctx.fillStyle = 'rgba(8,12,16,0.68)';
   ctx.fillRect(0, 0, FIELD.width, FIELD.height);
   ctx.textAlign = 'center';
@@ -374,7 +369,7 @@ function drawFullTime(ctx, world) {
   ctx.textAlign = 'left';
 }
 
-function drawPaused(ctx) {
+function paintPaused(ctx) {
   ctx.fillStyle = 'rgba(8,12,16,0.55)';
   ctx.fillRect(0, 0, FIELD.width, FIELD.height);
   ctx.textAlign = 'center';
@@ -390,22 +385,22 @@ function drawPaused(ctx) {
 
 /** Draw the whole scene for the world's current phase. */
 export function renderWorld(ctx, world, time) {
-  drawStands(ctx, world, time);
-  drawPitch(ctx);
-  drawGoals(ctx);
+  paintStands(ctx, world, time);
+  paintPitch(ctx);
+  paintGoals(ctx);
   // Players, sorted so lower ones draw last: the goalkeepers first.
   const all = [...world.teams.home.players, ...world.teams.away.players].sort((a, b) => a.y - b.y);
   for (const player of all) {
-    player.teamKit = world.teams[player.side].kit;
-    drawPlayer(ctx, player, player === world.controlled && world.phase === 'play', time);
+    player.drawKit = world.teams[player.side].kit;
+    paintPlayer(ctx, player, player === world.controlled && world.phase === 'play', time);
   }
-  drawBall(ctx, world.ball);
-  drawConfetti(ctx, world);
-  drawScoreboard(ctx, world);
-  drawStaminaBar(ctx, world);
-  drawHints(ctx, world);
-  if (world.phase === 'title') drawTitle(ctx, world);
-  else if (world.phase === 'goal') drawGoalBanner(ctx, world);
-  else if (world.phase === 'over') drawFullTime(ctx, world);
-  else if (world.paused) drawPaused(ctx);
+  paintBall(ctx, world.ball);
+  paintConfetti(ctx, world);
+  paintScoreboard(ctx, world);
+  paintStamina(ctx, world);
+  paintHints(ctx, world);
+  if (world.phase === 'title') paintTitle(ctx, world);
+  else if (world.phase === 'goal') paintGoalBanner(ctx, world);
+  else if (world.phase === 'over') paintFullTime(ctx, world);
+  else if (world.paused) paintPaused(ctx);
 }
