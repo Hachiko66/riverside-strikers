@@ -1,18 +1,13 @@
 // The ball: flight, bounce, goals and kicks. The ball flies in two parts —
-// its ground position (x, y) and its height (z), so a shot can rise over a
+// a ground position (x, y) and a height (z) — so a shot can climb over a
 // defender and drop into the net while its shadow stays on the grass.
-//
-// Revision pass (7 Dec 2026): ballSpeed is now one shared helper (the
-// pickup check in world.js and the speed ring in render.js used to compute
-// the same hypotenuse twice), and the wall bounce keeps a named constant
-// instead of a bare 0.62 in four places.
 
 import { BALL, PITCH, STEP } from './config.js';
 
-/** How much speed a wall bounce keeps (the rest is lost to the boards). */
+/** Speed a wall bounce keeps; the boards swallow the rest. */
 const WALL_KEEP = 0.62;
 
-/** Ground speed of the ball, in pixels per second. */
+/** Ground speed of the ball, pixels per second. */
 export function ballSpeed(ball) {
   return Math.hypot(ball.vx, ball.vy);
 }
@@ -27,34 +22,58 @@ export function createBall() {
     vz: 0,
     /** The player holding the ball, or null while it is loose. */
     owner: null,
-    /** World time the current owner took the ball (first-touch rule). */
+    /** World time the current owner took the ball (the first-touch rule). */
     heldAt: 0,
     lastTouch: null,
   };
 }
 
-function insideMouth(y) {
+function inMouth(y) {
   return y > PITCH.goalTop && y < PITCH.goalBottom;
 }
 
-function bounceOffPost(ball, postX, postY) {
+function bouncePost(ball, postX, postY) {
   const dx = ball.x - postX;
   const dy = ball.y - postY;
   const dist = Math.hypot(dx, dy);
-  const min = BALL.radius + PITCH.postRadius;
-  if (dist > 0 && dist < min) {
-    const nx = dx / dist;
-    const ny = dy / dist;
-    const dot = ball.vx * nx + ball.vy * ny;
-    if (dot < 0) {
-      ball.vx -= 2 * dot * nx;
-      ball.vy -= 2 * dot * ny;
-    }
-    ball.x = postX + nx * min;
-    ball.y = postY + ny * min;
-    return true;
+  const touch = BALL.radius + PITCH.postRadius;
+  // Outside touching range — or exactly on the post — nothing happens.
+  if (dist === 0 || dist >= touch) return false;
+  const nx = dx / dist;
+  const ny = dy / dist;
+  const into = ball.vx * nx + ball.vy * ny;
+  if (into < 0) {
+    ball.vx -= 2 * into * nx;
+    ball.vy -= 2 * into * ny;
   }
-  return false;
+  ball.x = postX + nx * touch;
+  ball.y = postY + ny * touch;
+  return true;
+}
+
+function clampWall(ball) {
+  // The goal line outside the mouth is a wall, as are the touchlines.
+  if (ball.x > PITCH.right - BALL.radius) {
+    ball.x = PITCH.right - BALL.radius;
+    ball.vx = -Math.abs(ball.vx) * WALL_KEEP;
+  }
+  if (ball.x < PITCH.left + BALL.radius) {
+    ball.x = PITCH.left + BALL.radius;
+    ball.vx = Math.abs(ball.vx) * WALL_KEEP;
+  }
+  if (ball.y > PITCH.bottom - BALL.radius) {
+    ball.y = PITCH.bottom - BALL.radius;
+    ball.vy = -Math.abs(ball.vy) * WALL_KEEP;
+  }
+  if (ball.y < PITCH.top + BALL.radius) {
+    ball.y = PITCH.top + BALL.radius;
+    ball.vy = Math.abs(ball.vy) * WALL_KEEP;
+  }
+  // The four posts are round and the ball bounces off them.
+  bouncePost(ball, PITCH.left, PITCH.goalTop);
+  bouncePost(ball, PITCH.left, PITCH.goalBottom);
+  bouncePost(ball, PITCH.right, PITCH.goalTop);
+  bouncePost(ball, PITCH.right, PITCH.goalBottom);
 }
 
 /**
@@ -81,37 +100,16 @@ export function stepBall(ball) {
     ball.vy = 0;
   }
 
-  // Goal mouths: a ball crossing the line inside the posts is a goal. This
-  // check runs before the wall clamp below, so a goal is never bounced back.
-  if (ball.x > PITCH.right && insideMouth(ball.y)) return 'home-goal';
-  if (ball.x < PITCH.left && insideMouth(ball.y)) return 'away-goal';
+  // Goal mouths first: a ball crossing the line inside the posts is a goal,
+  // and this check runs before the wall clamp so a goal is never bounced back.
+  if (ball.x > PITCH.right && inMouth(ball.y)) return 'home-goal';
+  if (ball.x < PITCH.left && inMouth(ball.y)) return 'away-goal';
 
-  // The goal line outside the mouth is a wall, as are the touchlines.
-  if (ball.x > PITCH.right - BALL.radius) {
-    ball.x = PITCH.right - BALL.radius;
-    ball.vx = -Math.abs(ball.vx) * WALL_KEEP;
-  }
-  if (ball.x < PITCH.left + BALL.radius) {
-    ball.x = PITCH.left + BALL.radius;
-    ball.vx = Math.abs(ball.vx) * WALL_KEEP;
-  }
-  if (ball.y > PITCH.bottom - BALL.radius) {
-    ball.y = PITCH.bottom - BALL.radius;
-    ball.vy = -Math.abs(ball.vy) * WALL_KEEP;
-  }
-  if (ball.y < PITCH.top + BALL.radius) {
-    ball.y = PITCH.top + BALL.radius;
-    ball.vy = Math.abs(ball.vy) * WALL_KEEP;
-  }
-  // The four posts are round and the ball bounces off them.
-  bounceOffPost(ball, PITCH.left, PITCH.goalTop);
-  bounceOffPost(ball, PITCH.left, PITCH.goalBottom);
-  bounceOffPost(ball, PITCH.right, PITCH.goalTop);
-  bounceOffPost(ball, PITCH.right, PITCH.goalBottom);
+  clampWall(ball);
   return null;
 }
 
-/** A pass: the ball travels to `target` and arrives catchable, on the ground. */
+/** A pass: the ball runs to `target` and arrives catchable, on the ground. */
 export function kickPass(ball, from, target) {
   const dx = target.x - from.x;
   const dy = target.y - from.y;
@@ -143,20 +141,21 @@ export function kickLoose(ball, from, angle, random) {
   ball.owner = null;
   ball.z = 0;
   ball.vz = 0;
-  // The ball sprays off at an angle, so the tackle makes a genuine loose
-  // ball instead of dropping at the tackled player's feet.
+  // The spray angle keeps the tackle honest: the ball comes off at an
+  // angle instead of dropping at the tackled player's feet.
   const jitter = (random() - 0.5) * 1.6;
   ball.vx = Math.cos(angle + jitter) * BALL.looseKick;
   ball.vy = Math.sin(angle + jitter) * BALL.looseKick;
   ball.lastTouch = from;
 }
 
-/** Glue a held ball to its owner's feet, a step ahead of where they run. */
+/** Stick a held ball to its owner's feet, a step ahead of where they run. */
 export function carryBall(ball, owner) {
   const lead = 16;
   const speed = Math.hypot(owner.vx, owner.vy);
-  const nx = speed > 1 ? owner.vx / speed : owner.side === 'home' ? 1 : -1;
-  const ny = speed > 1 ? owner.vy / speed : 0;
+  const moving = speed > 1;
+  const nx = moving ? owner.vx / speed : owner.side === 'home' ? 1 : -1;
+  const ny = moving ? owner.vy / speed : 0;
   ball.x = owner.x + nx * lead;
   ball.y = owner.y + ny * lead;
   ball.z = 0;
