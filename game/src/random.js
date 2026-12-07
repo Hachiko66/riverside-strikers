@@ -1,33 +1,41 @@
-// Seeded randomness (mulberry32). One seed, one game: the same seed replays
-// the same match, which is what keeps the screenshot scenes repeatable.
-// The helpers below just spell out what call sites mean — a value inside a
-// range, a whole number inside a range, one item picked from a list —
-// instead of leaving raw random() arithmetic scattered through the world.
+// Seeded randomness, built on mulberry32. A single seed replays a single
+// match: the same seed always gives the same game, which is what makes the
+// screenshot scenes repeatable. The small helpers here only spell out what
+// callers mean — a value inside a range, a whole number inside a range, one
+// item picked from a list — instead of leaving raw random() arithmetic
+// scattered through the match code.
 
-export function createRandom(seed) {
-  let state = seed | 0;
-  return function next() {
-    state = (state + 0x6d2b79f5) | 0;
-    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
-    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+export function createRandom(startingSeed) {
+  let counter = startingSeed | 0;
+  const draw = function drawNext() {
+    counter = (counter + 0x6d2b79f5) | 0;
+    let scrambled = Math.imul(counter ^ (counter >>> 15), 1 | counter);
+    scrambled = (scrambled + Math.imul(scrambled ^ (scrambled >>> 7), 61 | scrambled)) ^ scrambled;
+    const top = scrambled ^ (scrambled >>> 14);
+    return (top >>> 0) / 4294967296;
   };
+  return draw;
 }
 
-/** One of `items`, chosen with the seeded stream. */
-export function pickRandom(random, items) {
-  const index = Math.floor(random() * items.length);
-  return items[index];
+/** One of `choices`, chosen with the seeded stream. */
+export function pickRandom(stream, choices) {
+  const slot = Math.floor(stream() * choices.length);
+  const picked = choices[slot];
+  return picked;
 }
 
-/** A value in [min, max) from the seeded stream. */
-export function rangeRandom(random, min, max) {
-  return min + random() * (max - min);
+/** A value in [low, high) from the seeded stream. */
+export function rangeRandom(stream, low, high) {
+  const span = high - low;
+  const value = low + stream() * span;
+  return value;
 }
 
-// Rolling intRandom(random, 0, 5) is a fair six-sided die: both ends count,
-// so the span is max - min + 1, not max - min.
-/** A whole number in [min, max], both ends included, from the seeded stream. */
-export function intRandom(random, min, max) {
-  return min + Math.floor(random() * (max - min + 1));
+// Rolling intRandom(stream, 0, 5) is a fair six-sided die: both ends count,
+// so the span is high - low + 1, not high - low.
+/** A whole number in [low, high], both ends included, from the seeded stream. */
+export function intRandom(stream, low, high) {
+  const span = high - low + 1;
+  const rolled = low + Math.floor(stream() * span);
+  return rolled;
 }
