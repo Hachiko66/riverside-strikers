@@ -3,10 +3,6 @@
 // display; rendering scales the fixed 1280x720 field to the window.
 // `?shot=start|play|goal|end&seed=N` stages one screenshot scene instead of
 // playing, and `window.__game` exposes the version and state for playtests.
-//
-// Revision pass (7 Dec 2026): version 1.0.1, and the match now pauses
-// itself when the tab is hidden — before, a player who switched tabs came
-// back to a clock that had run on without them.
 
 import { FIELD, STEP } from './config.js';
 import { createInput } from './input.js';
@@ -52,14 +48,23 @@ function draw(time) {
 function announce() {
   if (!status) return;
   const s = worldState(world);
-  status.textContent =
-    `Riverside ${s.scoreHome}, Harbour ${s.scoreAway}, ` +
-    `${Math.floor(s.clock / 60)}:${String(Math.floor(s.clock % 60)).padStart(2, '0')} left, ${s.phase}`;
+  const mins = Math.floor(s.clock / 60);
+  const secs = String(Math.floor(s.clock % 60)).padStart(2, '0');
+  status.textContent = `Riverside ${s.scoreHome}, Harbour ${s.scoreAway}, ${mins}:${secs} left, ${s.phase}`;
 }
 
 let last = performance.now();
 let accumulator = 0;
 let lastAnnounced = '';
+
+function kickoffPressed() {
+  // A click anywhere, or Enter/Space, starts the match from the title or
+  // full-time screen. takePressed consumes the key so one press starts
+  // exactly one match.
+  const click = input.takeClick();
+  const enter = input.takePressed('Enter') || input.takePressed('Space');
+  return click || enter;
+}
 
 function frame(now) {
   const elapsed = Math.min(0.25, (now - last) / 1000);
@@ -69,9 +74,7 @@ function frame(now) {
     accumulator -= STEP;
     if (!shot) {
       if (world.phase === 'title' || world.phase === 'over') {
-        const click = input.takeClick();
-        const enter = input.takePressed('Enter') || input.takePressed('Space');
-        if (click || enter) {
+        if (kickoffPressed()) {
           sound.unlock();
           startMatch(world);
         }
