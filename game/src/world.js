@@ -1,13 +1,11 @@
 // The match: phases, the clock, kickoffs, goals, tackles, stamina and the
 // crowd. One fixed step moves the whole world; the renderer only draws it.
-// Phases: title → play → goal (celebration) → play … → over (full time).
+// Phases run title → play → goal (celebration) → play … → over (full time).
 //
-// Revision pass (7 Dec 2026): three small fixes — a kickoff now drops any
-// queued pass/shot intent left over from the goal (a tap pressed just
-// before the whistle no longer fires at the restart), the pickup check and
-// the confetti burst read through the shared ballSpeed / rangeRandom
-// helpers, and a completed pass plays the soft 'pass' click instead of
-// the shot's kick thump.
+// The random draws here are load-bearing: crowd seats are dealt in a fixed
+// order at creation, confetti bursts in a fixed order per goal, and the
+// tackle roll happens at a fixed point in the step. Keep the sequence of
+// draws the same and a seed replays the same match.
 
 import {
   AI,
@@ -34,7 +32,8 @@ export const PHASE_OVER = 'over';
 const CROWD_SEATS = 260;
 const CONFETTI_PIECES = 90;
 
-function makeCrowd(random) {
+/** Deal the crowd: 260 seats around the stands, colours and bounce phases from the seeded stream. */
+function dealCrowd(random) {
   const seats = [];
   for (let i = 0; i < CROWD_SEATS; i++) {
     const side = Math.floor(random() * 4);
@@ -79,7 +78,7 @@ export function createWorld(seed) {
     celebration: 0,
     lastScorer: null,
     controlled: null,
-    crowd: makeCrowd(random),
+    crowd: dealCrowd(random),
     excitement: 0.15,
     confetti: [],
     events: [],
@@ -202,16 +201,20 @@ export function passTargetToward(world, carrier, x, y) {
   return bestScore > -0.4 ? best : bestPassTarget(world, carrier);
 }
 
+function firstTouchDone(world) {
+  return world.time - (world.ball.heldAt ?? -99) >= AI.firstTouchSeconds;
+}
+
 function doPass(world, carrier, target) {
   if (!target) return;
-  if (world.time - (world.ball.heldAt ?? -99) < AI.firstTouchSeconds) return;
+  if (!firstTouchDone(world)) return;
   kickPass(world.ball, carrier, target);
   world.passesMade += 1;
   logEvent(world, 'pass', `${carrier.name} to ${target.name}`);
 }
 
 function doShoot(world, carrier, targetX, targetY) {
-  if (world.time - (world.ball.heldAt ?? -99) < AI.firstTouchSeconds) return;
+  if (!firstTouchDone(world)) return;
   kickShot(world.ball, carrier, targetX, targetY);
   world.shotsTaken += 1;
   logEvent(world, 'shot', `${carrier.name} shoots`);
@@ -328,53 +331,28 @@ function tryTackles(world, dt) {
   }
 }
 
-/**
- * One fixed step of the match. `input` is the human input state (or null for
- * a staged scene); `autopilot` drives the controlled player when true.
- * Returns a list of momentary events for the sound layer.
- */
-export function stepWorld(world, input, autopilot) {
-  const sounds = [];
-  updateCrowd(world, STEP);
-
-  if (world.phase === PHASE_GOAL) {
-    world.celebration -= STEP;
-    // Players drift back toward their spots while the crowd celebrates.
-    for (const side of ['home', 'away']) {
-      for (const p of world.teams[side].players) {
-        const dx = p.homeX - p.x;
-        const dy = p.homeY - p.y;
-        const d = Math.hypot(dx, dy);
-        if (d > 6) {
-          p.x += (dx / d) * 60 * STEP;
-          p.y += (dy / d) * 60 * STEP;
-        }
+function stepCelebration(world) {
+  world.celebration -= STEP;
+  // Players drift back toward their spots while the crowd celebrates.
+  for (const side of ['home', 'away']) {
+    for (const p of world.teams[side].players) {
+      const dx = p.homeX - p.x;
+      const dy = p.homeY - p.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 6) {
+        p.x += (dx / d) * 60 * STEP;
+        p.y += (dy / d) * 60 * STEP;
       }
     }
-    if (world.celebration <= 0) {
-      kickoff(world, world.lastScorer === 'home' ? 'away' : 'home');
-      world.phase = PHASE_PLAY;
-    }
-    return sounds;
   }
-  if (world.phase !== PHASE_PLAY || world.paused) return sounds;
-
-  world.clock -= STEP;
-  world.time += STEP;
-  if (world.clock <= 0) {
-    world.clock = 0;
-    world.phase = PHASE_OVER;
-    world.result = saveBest(world);
-    sounds.push('whistle-fulltime');
-    logEvent(world, 'fulltime', `Full time ${world.teams.home.score}:${world.teams.away.score}`);
-    return sounds;
+  if (world.celebration <= 0) {
+    kickoff(world, world.lastScorer === 'home' ? 'away' : 'home');
+    world.phase = PHASE_PLAY;
   }
+}
 
+function fireQueued(world) {
   const ball = world.ball;
-  const controlled = pickControlled(world);
-  world.controlled = controlled;
-
-  // Queued human intents fire as soon as the carrier's first touch is done.
   if (world.pendingPass) {
     if (world.time > world.pendingPass.until) world.pendingPass = null;
     else if (ball.owner !== null && ball.owner.side === 'home') {
@@ -395,27 +373,67 @@ export function stepWorld(world, input, autopilot) {
       if (world.shotsTaken > before) world.pendingShot = null;
     }
   }
+}
+
+function decideHuman(world, player, input) {
+  const ball = world.ball;
+  const move = input.moveVector();
+  const sprinting = input.sprinting() && !player.sprintLocked;
+  const speed = (sprinting ? PLAYER.sprintSpeed : PLAYER.walkSpeed) * (ball.owner === player ? PLAYER.dribbleFactor : 1);
+  const decision = { mx: move.x * speed, my: move.y * speed, sprint: sprinting, pass: null, shoot: false };
+  if (ball.owner === player) {
+    // A press queues the intent: it fires once the first touch is done,
+    // so a tap during a fresh reception is never swallowed.
+    if (input.takePressed('Space')) {
+      world.pendingShot = { until: world.time + 0.6 };
+    } else if (input.takePressed('KeyX')) {
+      world.pendingPass = { x: player.x + (attackGoalX('home') - player.x), y: player.y, until: world.time + 0.6 };
+    }
+    const click = input.takeClick();
+    if (click) world.pendingPass = { x: click.x, y: click.y, until: world.time + 0.6 };
+  }
+  return decision;
+}
+
+/**
+ * One fixed step of the match. `input` is the human input state (or null for
+ * a staged scene); `autopilot` drives the controlled player when true.
+ * Returns a list of momentary events for the sound layer.
+ */
+export function stepWorld(world, input, autopilot) {
+  const sounds = [];
+  updateCrowd(world, STEP);
+
+  if (world.phase === PHASE_GOAL) {
+    stepCelebration(world);
+    return sounds;
+  }
+  if (world.phase !== PHASE_PLAY || world.paused) return sounds;
+
+  world.clock -= STEP;
+  world.time += STEP;
+  if (world.clock <= 0) {
+    world.clock = 0;
+    world.phase = PHASE_OVER;
+    world.result = saveBest(world);
+    sounds.push('whistle-fulltime');
+    logEvent(world, 'fulltime', `Full time ${world.teams.home.score}:${world.teams.away.score}`);
+    return sounds;
+  }
+
+  const ball = world.ball;
+  const controlled = pickControlled(world);
+  world.controlled = controlled;
+
+  // Queued human intents fire as soon as the carrier's first touch is done.
+  fireQueued(world);
 
   for (const side of ['home', 'away']) {
     for (const player of world.teams[side].players) {
       let decision;
       const isControlled = player === controlled;
       if (isControlled && !autopilot && input) {
-        const move = input.moveVector();
-        const sprinting = input.sprinting() && !player.sprintLocked;
-        const speed = (sprinting ? PLAYER.sprintSpeed : PLAYER.walkSpeed) * (ball.owner === player ? PLAYER.dribbleFactor : 1);
-        decision = { mx: move.x * speed, my: move.y * speed, sprint: sprinting, pass: null, shoot: false };
-        if (ball.owner === player) {
-          // A press queues the intent: it fires once the first touch is
-          // done, so a tap during a fresh reception is never swallowed.
-          if (input.takePressed('Space')) {
-            world.pendingShot = { until: world.time + 0.6 };
-          } else if (input.takePressed('KeyX')) {
-            world.pendingPass = { x: player.x + (attackGoalX('home') - player.x), y: player.y, until: world.time + 0.6 };
-          }
-          const click = input.takeClick();
-          if (click) world.pendingPass = { x: click.x, y: click.y, until: world.time + 0.6 };
-        }
+        decision = decideHuman(world, player, input);
       } else if (isControlled && autopilot) {
         decision = autopilotDecision(world, player, STEP);
       } else {
