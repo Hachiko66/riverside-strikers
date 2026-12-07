@@ -1,30 +1,36 @@
-// Keyboard and mouse state, in the game's logical 1280x720 coordinates.
-// The canvas is scaled to the window, so mouse positions are mapped back
-// through the same scale the renderer uses.
-//
-// Revision pass (7 Dec 2026): keys are now cleared when the window loses
-// focus — before this, alt-tabbing away mid-sprint left the key held down
-// and the controlled player kept running on return.
+// Keyboard and mouse, translated into the game's logical 1280x720 space.
+// The canvas is scaled to fit the window, so mouse positions are mapped
+// back through the renderer's own scale and offset. Held keys are dropped
+// when the window loses focus: without that, alt-tabbing away mid-sprint
+// left the key stuck down and the player kept running on return.
 
 import { FIELD } from './config.js';
 
-/** The keys the game listens to, by their event.code. */
+/** Movement keys, by event.code. */
 const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 
+/** The four directions, as the codes that drive each one. */
+const DIRECTION_KEYS = {
+  left: ['KeyA', 'ArrowLeft'],
+  right: ['KeyD', 'ArrowRight'],
+  up: ['KeyW', 'ArrowUp'],
+  down: ['KeyS', 'ArrowDown'],
+};
+
 export function createInput(canvas) {
-  const keys = new Set();
-  const pressed = new Set();
+  const held = new Set();
+  const fresh = new Set();
   const mouse = { x: FIELD.width / 2, y: FIELD.height / 2, down: false, clicked: false, clickX: 0, clickY: 0 };
 
-  function onKeyDown(event) {
+  function keyDown(event) {
     if (MOVE_KEYS.includes(event.code) || event.code === 'Space') event.preventDefault();
-    if (!event.repeat) pressed.add(event.code);
-    keys.add(event.code);
+    if (!event.repeat) fresh.add(event.code);
+    held.add(event.code);
   }
-  function onKeyUp(event) {
-    keys.delete(event.code);
+  function keyUp(event) {
+    held.delete(event.code);
   }
-  function toLogical(clientX, clientY) {
+  function toGame(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     const scale = Math.min(rect.width / FIELD.width, rect.height / FIELD.height);
     const offsetX = (rect.width - FIELD.width * scale) / 2;
@@ -34,54 +40,59 @@ export function createInput(canvas) {
       y: (clientY - rect.top - offsetY) / scale,
     };
   }
-  function onMouseMove(event) {
-    const p = toLogical(event.clientX, event.clientY);
-    mouse.x = p.x;
-    mouse.y = p.y;
+  function mouseMove(event) {
+    const at = toGame(event.clientX, event.clientY);
+    mouse.x = at.x;
+    mouse.y = at.y;
   }
-  function onMouseDown(event) {
-    const p = toLogical(event.clientX, event.clientY);
-    mouse.x = p.x;
-    mouse.y = p.y;
+  function mouseDown(event) {
+    const at = toGame(event.clientX, event.clientY);
+    mouse.x = at.x;
+    mouse.y = at.y;
     mouse.down = true;
     mouse.clicked = true;
-    mouse.clickX = p.x;
-    mouse.clickY = p.y;
+    mouse.clickX = at.x;
+    mouse.clickY = at.y;
   }
-  function onMouseUp() {
+  function mouseUp() {
     mouse.down = false;
   }
-  // Losing the window loses the key-up events with it: drop every held key
-  // so nobody comes back to a player sprinting on their own.
-  function onBlur() {
-    keys.clear();
-    pressed.clear();
+  // Losing the window loses the key-up events along with it: clear every
+  // held key, and swallow a click that started before the blur so it
+  // cannot land when focus comes back.
+  function loseFocus() {
+    held.clear();
+    fresh.clear();
     mouse.down = false;
-    // A click that started before the blur must not land when focus returns.
     mouse.clicked = false;
   }
 
-  canvas.addEventListener('keydown', onKeyDown);
-  canvas.addEventListener('keyup', onKeyUp);
-  canvas.addEventListener('mousemove', onMouseMove);
-  canvas.addEventListener('mousedown', onMouseDown);
-  canvas.addEventListener('mouseup', onMouseUp);
-  window.addEventListener('blur', onBlur);
+  canvas.addEventListener('keydown', keyDown);
+  canvas.addEventListener('keyup', keyUp);
+  canvas.addEventListener('mousemove', mouseMove);
+  canvas.addEventListener('mousedown', mouseDown);
+  canvas.addEventListener('mouseup', mouseUp);
+  window.addEventListener('blur', loseFocus);
   canvas.setAttribute('tabindex', '0');
 
+  function anyHeld(codes) {
+    return codes.some((code) => held.has(code));
+  }
+
   return {
-    keys,
-    pressed,
+    keys: held,
+    pressed: fresh,
     mouse,
-    /** -1, 0 or 1 on each axis from the movement keys held down. */
+    /** -1, 0 or 1 on each axis from the movement keys currently held. */
     moveVector() {
       let x = 0;
       let y = 0;
-      if (keys.has('KeyA') || keys.has('ArrowLeft')) x -= 1;
-      if (keys.has('KeyD') || keys.has('ArrowRight')) x += 1;
-      if (keys.has('KeyW') || keys.has('ArrowUp')) y -= 1;
-      if (keys.has('KeyS') || keys.has('ArrowDown')) y += 1;
+      if (anyHeld(DIRECTION_KEYS.left)) x -= 1;
+      if (anyHeld(DIRECTION_KEYS.right)) x += 1;
+      if (anyHeld(DIRECTION_KEYS.up)) y -= 1;
+      if (anyHeld(DIRECTION_KEYS.down)) y += 1;
       if (x !== 0 && y !== 0) {
+        // Diagonals run at the same speed as straight lines.
         const inv = 1 / Math.sqrt(2);
         x *= inv;
         y *= inv;
@@ -89,12 +100,13 @@ export function createInput(canvas) {
       return { x, y };
     },
     sprinting() {
-      return keys.has('ShiftLeft') || keys.has('ShiftRight');
+      // Either shift key counts; the lock itself lives on the player.
+      return held.has('ShiftLeft') || held.has('ShiftRight');
     },
-    /** True once for a key pressed since the last call to takePressed. */
+    /** True once for a key pressed since the last takePressed call. */
     takePressed(code) {
-      if (pressed.has(code)) {
-        pressed.delete(code);
+      if (fresh.has(code)) {
+        fresh.delete(code);
         return true;
       }
       return false;
@@ -107,7 +119,7 @@ export function createInput(canvas) {
       return null;
     },
     clearPressed() {
-      pressed.clear();
+      fresh.clear();
       mouse.clicked = false;
     },
   };
