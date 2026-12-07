@@ -5,33 +5,37 @@
 
 import { FORMATION, PITCH, STAMINA, TEAM_AWAY, TEAM_HOME } from './config.js';
 
-const HOME_NAMES = ['Arun', 'Bimo', 'Cahya', 'Dimas', 'Eko'];
-const AWAY_NAMES = ['Farid', 'Gilang', 'Hendra', 'Irfan', 'Joko'];
+const HOME_ROSTER = ['Arun', 'Bimo', 'Cahya', 'Dimas', 'Eko'];
+const AWAY_ROSTER = ['Farid', 'Gilang', 'Hendra', 'Irfan', 'Joko'];
 
-/** Where formation slot `index` stands for `team`, in pitch pixels. */
-function slotPosition(team, index) {
+/** Where formation slot `index` stands for `side`, in pitch pixels. */
+function formationSpot(side, index) {
   const slot = FORMATION[index];
-  const x = PITCH.left + slot.x * (PITCH.right - PITCH.left);
-  const y = PITCH.top + slot.y * (PITCH.bottom - PITCH.top);
-  if (team === 'home') return { x, y };
+  const rawX = PITCH.left + slot.x * (PITCH.right - PITCH.left);
+  const rawY = PITCH.top + slot.y * (PITCH.bottom - PITCH.top);
+  if (side === 'home') {
+    return { x: rawX, y: rawY };
+  }
   // Away mirrors the shape: its keeper starts at the right end and its
   // forward at the left, because it defends the right-hand goal.
-  return { x: PITCH.right - (x - PITCH.left), y };
+  const mirroredX = PITCH.right - (rawX - PITCH.left);
+  return { x: mirroredX, y: rawY };
 }
 
-function makePlayer(side, kit, names, seed, index) {
+function buildPlayer(side, kit, names, seedValue, index) {
   const slot = FORMATION[index];
-  const at = slotPosition(side, index);
-  return {
-    id: `${side}-${index}`,
+  const spot = formationSpot(side, index);
+  const skinIndex = (seedValue + index) % kit.skin.length;
+  const player = {
+    id: side + '-' + index,
     side,
     role: slot.role,
     name: names[index],
     number: index + 1,
-    homeX: at.x,
-    homeY: at.y,
-    x: at.x,
-    y: at.y,
+    homeX: spot.x,
+    homeY: spot.y,
+    x: spot.x,
+    y: spot.y,
     vx: 0,
     vy: 0,
     stamina: STAMINA.max,
@@ -40,25 +44,36 @@ function makePlayer(side, kit, names, seed, index) {
     tackleCooldown: 0,
     /** World time before which this player may not pick the ball up. */
     noPickupUntil: 0,
-    skin: kit.skin[(seed + index) % kit.skin.length],
+    skin: kit.skin[skinIndex],
   };
+  return player;
 }
 
 export function createTeam(side, seed) {
   const kit = side === 'home' ? TEAM_HOME : TEAM_AWAY;
-  const names = side === 'home' ? HOME_NAMES : AWAY_NAMES;
-  const players = FORMATION.map((_, index) => makePlayer(side, kit, names, seed, index));
-  return { side, kit, players, score: 0 };
+  const names = side === 'home' ? HOME_ROSTER : AWAY_ROSTER;
+  const players = [];
+  for (let index = 0; index < FORMATION.length; index = index + 1) {
+    players.push(buildPlayer(side, kit, names, seed, index));
+  }
+  const team = { side, kit, players, score: 0 };
+  return team;
 }
 
 export function createTeams(seed) {
-  return { home: createTeam('home', seed), away: createTeam('away', seed + 7) };
+  const home = createTeam('home', seed);
+  const away = createTeam('away', seed + 7);
+  return { home, away };
 }
 
 /** Send both sides to their kickoff spots; `kickoffSide` takes the centre. */
 export function resetPositions(teams, kickoffSide) {
-  for (const side of ['home', 'away']) {
-    for (const player of teams[side].players) {
+  const sides = ['home', 'away'];
+  for (let s = 0; s < sides.length; s = s + 1) {
+    const side = sides[s];
+    const roster = teams[side].players;
+    for (let i = 0; i < roster.length; i = i + 1) {
+      const player = roster[i];
       player.x = player.homeX;
       player.y = player.homeY;
       player.vx = 0;
@@ -78,18 +93,29 @@ export function resetPositions(teams, kickoffSide) {
   // The forward stands on the centre spot on their own half's side, the
   // midfielder a step behind and to the side.
   const homeSide = kickoffSide === 'home';
-  striker.x = PITCH.centerX - (homeSide ? 26 : -26);
+  if (homeSide) {
+    striker.x = PITCH.centerX - 26;
+    midfielder.x = PITCH.centerX + 30;
+  } else {
+    striker.x = PITCH.centerX + 26;
+    midfielder.x = PITCH.centerX - 30;
+  }
   striker.y = PITCH.centerY;
-  midfielder.x = PITCH.centerX + (homeSide ? 30 : -30);
   midfielder.y = PITCH.centerY + 34;
 }
 
 /** The goal line a side attacks: home shoots right, away shoots left. */
 export function attackGoalX(side) {
-  return side === 'home' ? PITCH.right : PITCH.left;
+  if (side === 'home') {
+    return PITCH.right;
+  }
+  return PITCH.left;
 }
 
 /** The goal line a side defends. */
 export function defendGoalX(side) {
-  return side === 'home' ? PITCH.left : PITCH.right;
+  if (side === 'home') {
+    return PITCH.left;
+  }
+  return PITCH.right;
 }
